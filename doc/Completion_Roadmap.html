@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>magical dungeon 完成までの作業表</title>
+<style>
+  @page { size: A4 portrait; margin: 15mm; }
+  body { max-width: 180mm; margin: 20px auto; padding: 0 12px; color: #18212a; font: 10.5pt/1.55 "Yu Gothic", Meiryo, sans-serif; }
+  h1 { margin: 0 0 3mm; font-size: 21pt; line-height: 1.25; }
+  p { margin: 0 0 4mm; }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  th, td { border: 1px solid #68737c; padding: 2mm; vertical-align: top; overflow-wrap: anywhere; }
+  th { text-align: left; }
+  tr { break-inside: avoid; }
+  .check { width: 12%; white-space: nowrap; }
+  .task { width: 30%; }
+  .note { margin-top: 4mm; font-size: 9.5pt; }
+  @media print { body { max-width: none; margin: 0; padding: 0; } }
+</style>
+<main>
+  <h1>magical dungeon<br>完成までの作業表</h1>
+  <p>2026年11月21日 ／ 初版の完成目標案<br>
+    武器を選んで探索を始め、10階のボスを倒し、クリアを確認してタイトルへ戻れる。</p>
+  <table>
+    <thead>
+      <tr><th class="check" scope="col">順・確認</th><th class="task" scope="col">作業</th><th scope="col">完了条件</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>1　□</td><td><strong>今日の戦闘演出を実画面で確認</strong></td><td>通常攻撃の4方向で足元が大きくずれず、剣Eの風切りと5コマが見える。敵や床に重なったときの見づらさを調整する。</td></tr>
+      <tr><td>2　□</td><td><strong>10階ボス撃破後の流れを決める</strong></td><td>現在の報酬選択と次の階段をどう扱うか決める。クリア画面を追加し、タイトルに戻って新規プレイできる。</td></tr>
+      <tr><td>3　□</td><td><strong>1〜10階を通しで遊び、難易度を調整</strong></td><td>剣・斧・ナイフで鍵、階段、Lv5・Lv8の解放、ボス戦まで確認する。きつすぎる階や武器があれば、敵数・宝箱・EXPなど原因に応じて調整する。</td></tr>
+      <tr><td>4　□</td><td><strong>操作案内と戦闘の手応えを整える</strong></td><td>初見でも鍵と階段の目的、攻撃・スキル・アイテム操作が分かる。攻撃・被弾・取得に、効果音や短い表示で反応がある。</td></tr>
+      <tr><td>5　□</td><td><strong>初版の動作と起動手順を確認</strong></td><td>READMEの手順で起動し、ゲームオーバー、クリア、再スタートが通る。既存テストと、鍵・階段・ボス報酬の動作確認を完了する。</td></tr>
+      <tr><td>後　□</td><td><strong>初版後の拡張</strong></td><td>満腹度、追加の武器成長・敵、セーブや設定は、通しプレイで必要性を見て優先順位を決める。</td></tr>
+      <tr><td>後　□</td><td><strong>エンドレスややりこみ要素を作る</strong></td><td>クリア後も探索を続けられ、到達階数の更新など、繰り返し遊ぶ目標がある。</td></tr>
+    </tbody>
+  </table>
+  <p class="note">参照資料　開発履歴（doc/Changelog.md）、ゲーム仕様書（doc/02_GDD/README.md）、レベルデザイン（doc/05_LevelDesign/README.md）</p>
+</main>
+</html>
