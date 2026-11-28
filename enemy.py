@@ -269,6 +269,48 @@ class BossDamageZone(pygame.sprite.Sprite):
                 self.damage_timer = 0.5
 
 
+class BossDefeatEffect:
+    FLASH_DURATION = 0.9
+    EXPLOSION_DURATION = 0.65
+
+    def __init__(self, boss):
+        self.rect = boss.rect.copy()
+        self.image = boss.image.copy()
+        self.elapsed = 0.0
+
+    def update(self, dt):
+        self.elapsed += dt
+        return self.elapsed >= self.FLASH_DURATION + self.EXPLOSION_DURATION
+
+    def draw(self, screen, camera):
+        rect = camera.apply(self)
+        if self.elapsed < self.FLASH_DURATION:
+            if int(self.elapsed / 0.1) % 2 == 0:
+                screen.blit(self.image, rect)
+            else:
+                pygame.draw.rect(screen, (255, 220, 255), rect)
+            return
+
+        progress = (self.elapsed - self.FLASH_DURATION) / self.EXPLOSION_DURATION
+        radius = round(42 + 126 * progress)
+        fade = 1 - progress
+        shockwave = pygame.Surface((radius * 2 + 2, radius * 2 + 2), pygame.SRCALPHA)
+        center = (radius + 1, radius + 1)
+        pygame.draw.circle(shockwave, (255, 110, 40, round(110 * fade)), center, radius)
+        pygame.draw.circle(shockwave, (255, 215, 100, round(255 * fade)), center, radius, 4)
+        core_radius = round(52 * fade)
+        pygame.draw.circle(shockwave, (255, 245, 210, round(255 * fade)), center, min(radius, core_radius))
+        for index in range(18):
+            angle = math.tau * index / 18
+            distance = radius * (0.55 + 0.13 * (index % 4))
+            spark = (
+                center[0] + round(math.cos(angle) * distance),
+                center[1] + round(math.sin(angle) * distance),
+            )
+            pygame.draw.circle(shockwave, (255, 185, 65, round(255 * fade)), spark, 2 + index % 3)
+        screen.blit(shockwave, shockwave.get_rect(center=rect.center))
+
+
 class BossClone(pygame.sprite.Sprite):
     def __init__(self, x, y):
         super().__init__()
@@ -420,7 +462,42 @@ class DashEnemy(Enemy):
             self.collide_with_walls("y", game_map)
 
 
+class CloneShooter(Enemy):
+    def __init__(self, x, y, shot_count=1):
+        super().__init__(x, y)
+        size = ENEMY_SIZE * 2
+        self.image = pygame.Surface((size, size))
+        self.image.fill((45, 125, 160))
+        self.rect = self.image.get_rect(center=(x, y))
+        self.x, self.y = self.rect.topleft
+        self.hp = self.max_hp = 20
+        self.shot_count = shot_count
+        self.shot_timer = random.uniform(1.5, 2.0)
+
+    def update(self, dt, **kwargs):
+        self.stun_timer = max(0, self.stun_timer - dt)
+        self.image.fill((200, 200, 200) if self.stun_timer else (45, 125, 160))
+        self.update_damage_flash(dt)
+        player = kwargs.get("player")
+        all_sprites = kwargs.get("all_sprites")
+        if player is None or all_sprites is None or self.stun_timer > 0:
+            return
+
+        self.shot_timer -= dt
+        if self.shot_timer > 0:
+            return
+
+        self.shot_timer = random.uniform(1.5, 2.0)
+        x, y = self.rect.center
+        aim = math.atan2(player.rect.centery - y, player.rect.centerx - x)
+        for index in range(self.shot_count):
+            angle = aim + math.radians(12 * (index - (self.shot_count - 1) / 2))
+            all_sprites.add(BossProjectile(x, y, 260 * math.cos(angle), 260 * math.sin(angle)))
+
+
 class BossEnemy(Enemy):
+    MAX_HP = 300
+
     def __init__(self, x, y):
         super().__init__(x, y)
         size = ENEMY_SIZE * 3
@@ -431,8 +508,8 @@ class BossEnemy(Enemy):
         self.x = float(self.rect.x)
         self.y = float(self.rect.y)
         self.speed = ENEMY_SPEED * 0.65
-        self.hp = 300
-        self.max_hp = 300
+        self.hp = self.MAX_HP
+        self.max_hp = self.MAX_HP
         self.exp_value = 250
         self.radial_shot_angle = 0
         self.attack_interval_timer = self.get_attack_interval()
@@ -642,3 +719,50 @@ class BossEnemy(Enemy):
             self.collide_with_walls("x", game_map)
             self.rect.y = round(self.y)
             self.collide_with_walls("y", game_map)
+
+
+class CloneBoss(CloneShooter):
+    MAX_HP = 500
+    PHASE_INVINCIBILITY_DURATION = 1.0
+
+    def __init__(self, x, y, room):
+        super().__init__(x, y)
+        self.hp = self.max_hp = self.MAX_HP
+        self.exp_value = 250
+        center_x, center_y = room.center
+        self.clone_columns = (range(center_x + 1, room.x2), range(room.x1, center_x))
+        self.clone_rows = (range(room.y1, center_y), range(center_y + 1, room.y2))
+        self.clones = pygame.sprite.Group()
+        self.phase_invincibility_timer = 0.0
+
+    def get_phase_shot_count(self):
+        scaled_hp = self.hp * 3
+        return 1 + (scaled_hp < self.max_hp * 2) + (scaled_hp < self.max_hp)
+
+    def take_damage(self, amount, all_sprites=None):
+        if self.phase_invincibility_timer > 0:
+            return
+        super().take_damage(amount, all_sprites=all_sprites)
+        if self.hp > 0 and self.get_phase_shot_count() > self.shot_count:
+            self.phase_invincibility_timer = self.PHASE_INVINCIBILITY_DURATION
+
+    def spawn_clones(self, enemies, all_sprites):
+        for clone in self.clones:
+            clone.kill()
+        for columns in self.clone_columns:
+            for rows in self.clone_rows:
+                x = random.choice(columns) * TILE_SIZE + TILE_SIZE // 2
+                y = random.choice(rows) * TILE_SIZE + TILE_SIZE // 2
+                clone = CloneShooter(x, y, self.shot_count)
+                self.clones.add(clone)
+                enemies.add(clone)
+                all_sprites.add(clone)
+
+    def update(self, dt, **kwargs):
+        shot_count = self.get_phase_shot_count()
+        if shot_count > self.shot_count:
+            self.shot_count = shot_count
+            self.spawn_clones(kwargs["enemies"], kwargs["all_sprites"])
+        else:
+            self.phase_invincibility_timer = max(0.0, self.phase_invincibility_timer - dt)
+        super().update(dt, **kwargs)

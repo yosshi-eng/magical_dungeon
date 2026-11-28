@@ -8,13 +8,18 @@ from player import Player
 from procgen import generate_dungeon, RectRoom
 from game_map import GameMap
 from camera import Camera
-from enemy import Enemy, RangedEnemy, DashEnemy, BossEnemy
+from enemy import (
+    Enemy, RangedEnemy, DashEnemy, BossEnemy, BossProjectile, BossDamageZone,
+    BossClone, BossDefeatEffect, CloneBoss, CloneShooter,
+)
 from chest import Chest, RareChest
 from stairs import Stairs
 from key_item import Key
 from skills import DamageZone
 
 BOSS_FLOOR = 10
+BOSS_FLOOR_INTERVAL = 10
+SECOND_BOSS_FLOOR = 20
 BOSS_ROOM_SIZE = 15
 BOSS_MAP_SIZE = BOSS_ROOM_SIZE + 2
 BOSS_CENTER_TILE = BOSS_ROOM_SIZE // 2 + 1
@@ -148,7 +153,7 @@ def spawn_key(dungeon, rooms, blocked_tiles=None):
     return keys
 
 
-def setup_boss_floor(player):
+def setup_boss_floor(player, floor):
     player.walk_timer = 0.0
     player.attack_pose_timer = 0.0
     player.axe_ricochet_skill.cancel_pending()
@@ -175,9 +180,11 @@ def setup_boss_floor(player):
     player.aiming_axe = False
     player.has_key = False
 
+    enemies = pygame.sprite.Group()
     boss_x = center_x * TILE_SIZE + (TILE_SIZE // 2)
     boss_y = center_y * TILE_SIZE + (TILE_SIZE // 2)
-    enemies = pygame.sprite.Group(BossEnemy(boss_x, boss_y))
+    boss = BossEnemy(boss_x, boss_y) if floor == BOSS_FLOOR else CloneBoss(boss_x, boss_y, boss_room)
+    enemies.add(boss)
     chests = pygame.sprite.Group()
     stairs = pygame.sprite.Group()
     keys = pygame.sprite.Group()
@@ -185,6 +192,8 @@ def setup_boss_floor(player):
     all_sprites = pygame.sprite.Group()
     all_sprites.add(player)
     all_sprites.add(enemies)
+    if isinstance(boss, CloneBoss):
+        boss.spawn_clones(enemies, all_sprites)
 
     return dungeon, rooms, chests, enemies, stairs, keys, all_sprites
 
@@ -193,8 +202,8 @@ def setup_floor(player, map_width, map_height, floor=1):
     player.walk_timer = 0.0
     player.attack_pose_timer = 0.0
     player.axe_ricochet_skill.cancel_pending()
-    if floor == BOSS_FLOOR:
-        return setup_boss_floor(player)
+    if floor in (BOSS_FLOOR, SECOND_BOSS_FLOOR):
+        return setup_boss_floor(player, floor)
 
     dungeon, rooms = generate_dungeon(
         max_rooms=14,
@@ -365,7 +374,7 @@ def draw_discard_window(screen, font, player, selected_index):
 
 
 def draw_boss_hp(screen, font, enemies):
-    boss = next((enemy for enemy in enemies if isinstance(enemy, BossEnemy)), None)
+    boss = next((enemy for enemy in enemies if isinstance(enemy, (BossEnemy, CloneBoss))), None)
     if not boss:
         return
 
@@ -657,6 +666,21 @@ def reset_player_run(player):
     player.update_appearance()
 
 
+def draw_game_clear_screen(screen):
+    screen.fill(COLOR_BLACK)
+    title_font = pygame.font.SysFont(None, 88)
+    detail_font = pygame.font.SysFont(None, 32)
+    center_x = SCREEN_WIDTH // 2
+    center_y = SCREEN_HEIGHT // 2
+    for label, font, color, offset_y in (
+        ("GAME CLEAR", title_font, (255, 220, 80), -60),
+        ("Floor 10 boss defeated", detail_font, COLOR_WHITE, 4),
+        ("SPACE to continue  /  ESC to return to title", detail_font, COLOR_GRAY, 72),
+    ):
+        image = font.render(label, True, color)
+        screen.blit(image, image.get_rect(center=(center_x, center_y + offset_y)))
+
+
 def main():
     pygame.init()
     screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT))
@@ -677,6 +701,8 @@ def main():
     weapon_select_screen = False
     selected_weapon_index = 0
     game_over = False
+    game_clear = False
+    boss_defeat_effect = None
     game_over_timer = 0
     item_window_open = False
     selected_item_index = 0
@@ -695,9 +721,12 @@ def main():
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 running = False
-            elif event.type == pygame.KEYDOWN:
+            elif event.type == pygame.KEYDOWN and boss_defeat_effect is None:
                 if event.key == pygame.K_ESCAPE:
-                    if rare_reward_screen:
+                    if game_clear:
+                        game_clear = False
+                        title_screen = True
+                    elif rare_reward_screen:
                         pass
                     elif discard_window_open:
                         player.pending_item = None
@@ -710,7 +739,9 @@ def main():
                     else:
                         running = False
                 elif event.key == pygame.K_SPACE:
-                    if title_screen:
+                    if game_clear:
+                        game_clear = False
+                    elif title_screen:
                         title_screen = False
                         weapon_select_screen = True
                         selected_weapon_index = 0
@@ -739,7 +770,7 @@ def main():
                         if selected_item_index < len(player.inventory):
                             selected_item_index = use_inventory_item(player, selected_item_index, all_sprites)
                         item_window_open = False
-                    elif floor == BOSS_FLOOR:
+                    elif floor in (BOSS_FLOOR, SECOND_BOSS_FLOOR):
                         item_window_open = False
                     else:
                         item_window_open = True
@@ -797,6 +828,7 @@ def main():
             not title_screen
             and not weapon_select_screen
             and not game_over
+            and not game_clear
             and player.hp <= 0
         ):
             game_over = True
@@ -813,26 +845,57 @@ def main():
                 discard_window_open = False
                 rare_reward_screen = False
 
-        if not title_screen and not weapon_select_screen and not game_over:
-            if floor == BOSS_FLOOR:
+        if boss_defeat_effect is not None:
+            all_sprites.update(
+                dt,
+                game_map=dungeon,
+                camera=camera,
+                player=player,
+                enemies=enemies,
+                all_sprites=all_sprites,
+                boss_defeat=True,
+            )
+            camera.update(player)
+            if boss_defeat_effect.update(dt):
+                boss_defeat_effect = None
+                stairs.add(Stairs(BOSS_CENTER_TILE, BOSS_CENTER_TILE))
+                all_sprites.add(stairs)
+                if floor == BOSS_FLOOR:
+                    chests.add(RareChest(BOSS_CENTER_TILE, BOSS_CENTER_TILE + 1))
+                    all_sprites.add(chests)
+                    game_clear = True
+
+        if (
+            not title_screen
+            and not weapon_select_screen
+            and not game_over
+            and not game_clear
+            and boss_defeat_effect is None
+        ):
+            if floor in (BOSS_FLOOR, SECOND_BOSS_FLOOR):
                 item_window_open = False
                 discard_window_open = False
 
-            mx, my = pygame.mouse.get_pos()
-            mouse_world_pos = (mx - camera.camera.x, my - camera.camera.y)
             keys_pressed = pygame.key.get_pressed()
             if keys_pressed[pygame.K_F1]:
+                previous_hold = f1_hold_timer
                 f1_hold_timer += dt
-                if f1_hold_timer >= 1.0 and floor != BOSS_FLOOR:
-                    floor = BOSS_FLOOR
+                if previous_hold < 1.0 <= f1_hold_timer:
+                    floor = (floor // BOSS_FLOOR_INTERVAL + 1) * BOSS_FLOOR_INTERVAL
                     item_window_open = False
                     discard_window_open = False
+                    rare_reward_screen = False
                     selected_item_index = 0
                     selected_discard_index = 0
                     player.pending_item = None
+                    player.pending_rare_reward = False
                     dungeon, rooms, chests, enemies, stairs, keys, all_sprites = setup_floor(player, map_width, map_height, floor)
+                    camera.update(player)
             else:
                 f1_hold_timer = 0
+
+            mx, my = pygame.mouse.get_pos()
+            mouse_world_pos = (mx - camera.camera.x, my - camera.camera.y)
 
             if keys_pressed[pygame.K_F2]:
                 f2_hold_timer += dt
@@ -848,8 +911,8 @@ def main():
                 selected_discard_index = 0
 
             if not item_window_open and not discard_window_open and not rare_reward_screen:
-                all_sprites.update(
-                    dt,
+                boss = next(iter(enemies), None) if floor in (BOSS_FLOOR, SECOND_BOSS_FLOOR) else None
+                update_context = dict(
                     game_map=dungeon,
                     camera=camera,
                     player=player,
@@ -858,6 +921,16 @@ def main():
                     mouse_world_pos=mouse_world_pos,
                     item_window_open=item_window_open,
                 )
+                if boss is None:
+                    all_sprites.update(dt, **update_context)
+                else:
+                    # Stop the frame at the fatal hit so remaining attacks cannot land.
+                    for sprite in all_sprites.sprites():
+                        if not sprite.alive():
+                            continue
+                        sprite.update(dt, **update_context)
+                        if not boss.alive():
+                            break
                 if player.pending_rare_reward:
                     item_window_open = False
                     discard_window_open = False
@@ -875,12 +948,13 @@ def main():
                     selected_discard_index = 0
                     player.pending_item = None
                     dungeon, rooms, chests, enemies, stairs, keys, all_sprites = setup_floor(player, map_width, map_height, floor)
-                elif floor == BOSS_FLOOR and len(enemies) == 0 and len(stairs) == 0:
-                    stairs.add(Stairs(BOSS_CENTER_TILE, BOSS_CENTER_TILE))
-                    chests.add(RareChest(BOSS_CENTER_TILE, BOSS_CENTER_TILE + 1))
-                    all_sprites.add(stairs)
-                    all_sprites.add(chests)
-                elif floor == BOSS_FLOOR and pygame.sprite.spritecollideany(player, stairs):
+                elif boss is not None and not boss.alive():
+                    for sprite in all_sprites:
+                        if isinstance(sprite, (BossProjectile, BossDamageZone, BossClone, CloneShooter)):
+                            sprite.kill()
+                    if player.hp > 0:
+                        boss_defeat_effect = BossDefeatEffect(boss)
+                elif floor in (BOSS_FLOOR, SECOND_BOSS_FLOOR) and pygame.sprite.spritecollideany(player, stairs):
                     floor += 1
                     item_window_open = False
                     discard_window_open = False
@@ -904,14 +978,28 @@ def main():
             pygame.display.flip()
             continue
 
+        if game_clear:
+            draw_game_clear_screen(screen)
+            pygame.display.flip()
+            continue
+
         screen.fill(COLOR_BLACK)
-        dungeon.draw(screen, camera)
+        render_camera = camera
+        if boss_defeat_effect is not None:
+            render_camera = Camera(SCREEN_WIDTH, SCREEN_HEIGHT)
+            render_camera.update(boss_defeat_effect)
+        dungeon.draw(screen, render_camera)
 
         for sprite in all_sprites:
-            draw_rect = camera.apply(sprite)
+            draw_rect = render_camera.apply(sprite)
             if sprite is player:
                 draw_rect = sprite.image.get_rect(center=draw_rect.center)
             screen.blit(sprite.image, draw_rect)
+
+        if boss_defeat_effect is not None:
+            boss_defeat_effect.draw(screen, render_camera)
+            pygame.display.flip()
+            continue
 
         for stair in stairs:
             draw_offscreen_indicator(screen, camera, stair, (150, 150, 150))
@@ -960,7 +1048,7 @@ def main():
         draw_action_hud(screen, player)
         draw_item_pickup_message(screen, ui_font, player)
 
-        if floor == BOSS_FLOOR:
+        if floor in (BOSS_FLOOR, SECOND_BOSS_FLOOR):
             draw_boss_hp(screen, ui_font, enemies)
 
         if item_window_open:

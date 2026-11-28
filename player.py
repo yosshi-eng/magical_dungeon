@@ -371,7 +371,6 @@ class Player(pygame.sprite.Sprite):
             self.image.set_alpha(64)
 
     def update(self, dt, **kwargs):
-        previous_position = (self.x, self.y)
         self.attack_pose_timer = max(0.0, self.attack_pose_timer - dt)
         if self.invincible_timer > 0:
             self.invincible_timer -= dt
@@ -402,8 +401,11 @@ class Player(pygame.sprite.Sprite):
         if kwargs.get('item_window_open', False):
             self.update_appearance()
             return
+
+        if kwargs.get("boss_defeat", False):
+            self.update_movement(dt, 0, 0, **kwargs)
+            return
         
-        game_map = kwargs.get('game_map', None)
         keys = pygame.key.get_pressed()
         if self.prev_keys is None:
             self.prev_keys = keys
@@ -485,7 +487,12 @@ class Player(pygame.sprite.Sprite):
             self.aiming_ranged = False
                     
         self.prev_keys = keys
-            
+
+        self.update_movement(dt, dx, dy, **kwargs)
+
+    def update_movement(self, dt, dx, dy, **kwargs):
+        previous_position = (self.x, self.y)
+        game_map = kwargs.get('game_map')
         # Normalize diagonal movement so moving diagonally isn't faster
         if dx != 0 and dy != 0:
             dx *= 0.7071
