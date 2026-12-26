@@ -48,8 +48,9 @@ class Chest(pygame.sprite.Sprite):
 class RareChest(pygame.sprite.Sprite):
     """Boss reward chest that opens the rare reward selection screen."""
 
-    def __init__(self, tile_x, tile_y):
+    def __init__(self, tile_x, tile_y, reward="rare_skill"):
         super().__init__()
+        self.reward = reward
         self.tile_pos = (tile_x, tile_y)
 
         size = 40
@@ -76,5 +77,5 @@ class RareChest(pygame.sprite.Sprite):
             return
 
         self.opened = True
-        player.pending_rare_reward = True
+        player.pending_rare_reward = self.reward
         self.kill()

@@ -11,6 +11,7 @@ from skills import (
     CleaveEffect,
     AxeRicochetSkill,
     RangedSkill,
+    BarrierSkill,
     damage_enemy,
 )
 
@@ -152,7 +153,7 @@ class Player(pygame.sprite.Sprite):
         self.item_pickup_message_timer = 0
         self.notification_queue = []
         self.pending_rare_reward = False
-        self.has_rare_ranged_skill = False
+        self.q_skill = None
         self.has_key = False
         
         # The initial left-click weapon is the sword.
@@ -173,6 +174,7 @@ class Player(pygame.sprite.Sprite):
         self.axe_ricochet_skill = AxeRicochetSkill()
         self.knife_volley_skill = KnifeVolleySkill()
         self.ranged_skill = RangedSkill()
+        self.barrier_skill = BarrierSkill()
         self.invincible_timer = 0
         self.damage_flash_timer = 0
         self.contact_damage_cooldowns = {}
@@ -188,7 +190,7 @@ class Player(pygame.sprite.Sprite):
 
     def can_use_weapon_skill(self, skill_id):
         if skill_id == "ranged":
-            return self.has_rare_ranged_skill
+            return self.q_skill is self.ranged_skill
         return skill_id in self.unlocked_weapon_skills.get(
             self.equipped_weapon,
             set(),
@@ -288,6 +290,8 @@ class Player(pygame.sprite.Sprite):
         return True
 
     def take_contact_damage(self, source, amount, cooldown=1.0):
+        if self.barrier_skill.protecting:
+            return False
         if self.contact_damage_cooldowns.get(source, 0) > 0:
             return False
 
@@ -390,7 +394,8 @@ class Player(pygame.sprite.Sprite):
         self.cleave_skill.update(dt)
         self.axe_ricochet_skill.update(dt)
         self.knife_volley_skill.update(dt)
-        self.ranged_skill.update(dt)
+        if self.q_skill:
+            self.q_skill.update(dt)
         
         # MPを少しずつ回復する
         if self.mp < self.max_mp:
@@ -463,6 +468,9 @@ class Player(pygame.sprite.Sprite):
                 )
             else:
                 self.use_attack(self.cleave_skill, mouse_world_pos, **kwargs)
+
+        if self.q_skill is self.barrier_skill and keys[pygame.K_q] and not self.prev_keys[pygame.K_q]:
+            self.barrier_skill.use(self)
 
         # Q key hold to aim, release to shoot
         if (

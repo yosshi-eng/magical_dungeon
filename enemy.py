@@ -2,6 +2,7 @@ import pygame
 import math
 import random
 from settings import *
+from skills import damage_enemy
 
 
 class DamageNumber(pygame.sprite.Sprite):
@@ -148,7 +149,62 @@ class Enemy(pygame.sprite.Sprite):
                     self.rect.y = round(self.y)
 
 
-class EnemyProjectile(pygame.sprite.Sprite):
+class HostileProjectile(pygame.sprite.Sprite):
+    reflected = False
+    hit_invincibility = 0
+
+    def update(self, dt, **kwargs):
+        self.x += self.vx * dt
+        self.y += self.vy * dt
+        self.check_collision(**kwargs)
+
+    def check_collision(self, **kwargs):
+        self.rect.centerx = round(self.x)
+        self.rect.centery = round(self.y)
+
+        game_map = kwargs.get("game_map")
+        if game_map:
+            if self.x < 0 or self.x > game_map.width * TILE_SIZE or self.y < 0 or self.y > game_map.height * TILE_SIZE:
+                self.kill()
+                return
+            for wall in game_map.rects:
+                if self.rect.colliderect(wall):
+                    self.kill()
+                    return
+
+        player = kwargs.get("player")
+        if self.reflected:
+            for enemy in kwargs.get("enemies", ()):
+                if self.rect.colliderect(enemy.rect):
+                    damage_enemy(self.owner, enemy, self.damage, all_sprites=kwargs.get("all_sprites"),
+                                 apply_attack_bonus=False)
+                    self.kill()
+                    break
+            return
+
+        if player is None:
+            return
+        barrier = getattr(player, "barrier_skill", None)
+        if barrier and barrier.protecting:
+            distance = math.hypot(self.x - player.rect.centerx, self.y - player.rect.centery)
+            if distance <= barrier.RADIUS + self.rect.width / 2:
+                self.reflected = True
+                self.owner = player
+                self.vx, self.vy = -self.vx, -self.vy
+                self.damage = round(self.damage * 1.5)
+                self.image.fill((0, 0, 0, 0))
+                pygame.draw.circle(self.image, (110, 255, 240), self.image.get_rect().center,
+                                   self.rect.width // 2)
+                return
+        if self.rect.colliderect(player.rect):
+            player.take_damage(self.damage, invincibility_duration=self.hit_invincibility)
+            self.kill()
+
+
+class EnemyProjectile(HostileProjectile):
+    damage = 8
+    hit_invincibility = 0.7
+
     def __init__(self, x, y, target_x, target_y):
         super().__init__()
         size = 10
@@ -168,29 +224,8 @@ class EnemyProjectile(pygame.sprite.Sprite):
         else:
             self.vx, self.vy = speed, 0
 
-    def update(self, dt, **kwargs):
-        self.x += self.vx * dt
-        self.y += self.vy * dt
-        self.rect.centerx = round(self.x)
-        self.rect.centery = round(self.y)
 
-        game_map = kwargs.get("game_map")
-        if game_map:
-            if self.x < 0 or self.x > game_map.width * TILE_SIZE or self.y < 0 or self.y > game_map.height * TILE_SIZE:
-                self.kill()
-                return
-            for wall in game_map.rects:
-                if self.rect.colliderect(wall):
-                    self.kill()
-                    return
-
-        player = kwargs.get("player")
-        if player and self.rect.colliderect(player.rect):
-            player.take_damage(8, invincibility_duration=0.7)
-            self.kill()
-
-
-class BossProjectile(pygame.sprite.Sprite):
+class BossProjectile(HostileProjectile):
     def __init__(self, x, y, vx, vy, damage=20):
         super().__init__()
         size = 14
@@ -204,26 +239,97 @@ class BossProjectile(pygame.sprite.Sprite):
         self.vy = vy
         self.damage = damage
 
+
+class PincerProjectile(BossProjectile):
+    TURN_LEFT = "left"
+    TURN_RIGHT = "right"
+
+    def __init__(self, x, y, vx, vy, approach_time, bend=0):
+        super().__init__(x, y, vx, vy, damage=20)
+        self.approach_time = approach_time
+        self.elapsed = 0.0
+        self.origin = pygame.Vector2(x, y)
+        self.forward = pygame.Vector2(vx, vy)
+        normal = pygame.Vector2(-vy, vx).normalize()
+        self.turn = bend in (self.TURN_LEFT, self.TURN_RIGHT)
+        if self.turn:
+            self.target = self.origin + self.forward * approach_time
+            radius = self.forward.length() * approach_time / math.sqrt(2)
+            self.entry = self.forward.normalize() * radius
+            self.exit = normal * (radius if bend == self.TURN_RIGHT else -radius)
+            self.x, self.y = self.target - self.entry - self.exit
+            self.rect.center = round(self.x), round(self.y)
+        else:
+            self.offset = normal * bend
+
     def update(self, dt, **kwargs):
-        self.x += self.vx * dt
-        self.y += self.vy * dt
-        self.rect.centerx = round(self.x)
-        self.rect.centery = round(self.y)
+        if self.reflected:
+            return super().update(dt, **kwargs)
+        self.elapsed += dt
+        t = min(self.elapsed / self.approach_time, 1.0)
+        if self.turn:
+            # Follow a quarter circle, then continue along its final tangent.
+            angle = t * math.pi / 2
+            extra = (self.elapsed / self.approach_time - t) * math.pi / 2
+            self.x, self.y = (self.target + self.entry * (math.sin(angle) - 1)
+                              + self.exit * (extra - math.cos(angle)))
+            velocity = (self.entry * math.cos(angle) + self.exit * math.sin(angle)) * (math.pi / (2 * self.approach_time))
+        else:
+            arc = math.sin(math.pi * t) ** 2
+            self.x, self.y = self.origin + self.forward * self.elapsed + self.offset * arc
+            velocity = self.forward + self.offset * (math.pi * math.sin(2 * math.pi * t) / self.approach_time)
+        self.vx, self.vy = velocity
+        # Allow incoming shots to enter the arena even when aimed near a wall.
+        if t < 1:
+            kwargs.pop("game_map", None)
+        self.check_collision(**kwargs)
 
-        game_map = kwargs.get("game_map")
-        if game_map:
-            if self.x < 0 or self.x > game_map.width * TILE_SIZE or self.y < 0 or self.y > game_map.height * TILE_SIZE:
-                self.kill()
-                return
-            for wall in game_map.rects:
-                if self.rect.colliderect(wall):
-                    self.kill()
-                    return
 
+class PincerBoss(Enemy):
+    ATTACK_INTERVAL_RANGE = (0.5, 1.3)
+    SPAWN_DISTANCE = 180
+    SHOT_SPEED = 240
+    BENDS = (-80, PincerProjectile.TURN_LEFT, 0, PincerProjectile.TURN_RIGHT, 80)
+
+    def __init__(self, x, y):
+        super().__init__(x, y)
+        size = ENEMY_SIZE * 2
+        self.image = pygame.Surface((size, size))
+        self.color = (156, 65, 185)
+        self.image.fill(self.color)
+        self.rect = self.image.get_rect(center=(x, y))
+        self.x, self.y = self.rect.topleft
+        self.hp = self.max_hp = 500
+        self.exp_value = 250
+        self.shot_timer = random.uniform(*self.ATTACK_INTERVAL_RANGE)
+        self.horizontal = True
+
+    def update(self, dt, **kwargs):
+        self.stun_timer = max(0, self.stun_timer - dt)
+        self.image.fill((200, 200, 200) if self.stun_timer else self.color)
+        self.update_damage_flash(dt)
         player = kwargs.get("player")
-        if player and self.rect.colliderect(player.rect):
-            player.take_damage(self.damage)
-            self.kill()
+        sprites = kwargs.get("all_sprites")
+        if player is None or sprites is None or self.stun_timer > 0:
+            return
+
+        self.shot_timer -= dt
+        if self.shot_timer > 1e-9:
+            return
+        self.shot_timer += random.uniform(*self.ATTACK_INTERVAL_RANGE)
+        x, y = player.rect.center
+        bend = random.choice(self.BENDS)
+        scaled_hp = self.hp * 3
+        count = 2 + (scaled_hp <= 2 * self.max_hp) + (scaled_hp <= self.max_hp)
+        start = pygame.Vector2(-1, 0) if self.horizontal else pygame.Vector2(0, -1)
+        for index in range(count):
+            dx, dy = start.rotate(360 * index / count)
+            sprites.add(PincerProjectile(
+                x + dx * self.SPAWN_DISTANCE, y + dy * self.SPAWN_DISTANCE,
+                -dx * self.SHOT_SPEED, -dy * self.SHOT_SPEED,
+                self.SPAWN_DISTANCE / self.SHOT_SPEED, bend,
+            ))
+        self.horizontal = not self.horizontal
 
 
 class BossDamageZone(pygame.sprite.Sprite):

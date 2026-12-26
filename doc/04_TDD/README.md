@@ -1,7 +1,13 @@
 # 技術仕様書 (TDD: Technical Design Document)
 ここには、プログラムのクラス設計、フォルダ構成、導入しているライブラリの一覧、セーブデータのフォーマットなど「技術・システム的」な仕様を格納します。
 
-最終更新: 2026年11月28日
+最終更新: 2026年12月26日
+
+## 2026年12月26日の作業記録
+
+`PincerBoss` が攻撃ごとに間隔と軌道を抽選し、`PincerProjectile` が位置と速度を計算します。`HostileProjectile` に通常弾とボス弾の衝突処理を集約しました。反射時に速度を反転し、以後は直進します。敵へのダメージ計算では `apply_attack_bonus=False` を指定します。
+
+`RareChest.reward` から報酬を渡し、`Player.q_skill` が選択中のスキルを保持します。`BarrierSkill.protecting` は発動後5秒間有効です。全ボス階で `place_player_at_boss_start` を共用します。`tests/test_pincer.py` と `tests/test_barrier.py` を追加しました。
 
 ## 2026年11月28日の作業記録
 

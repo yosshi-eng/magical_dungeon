@@ -10,7 +10,7 @@ from game_map import GameMap
 from camera import Camera
 from enemy import (
     Enemy, RangedEnemy, DashEnemy, BossEnemy, BossProjectile, BossDamageZone,
-    BossClone, BossDefeatEffect, CloneBoss, CloneShooter,
+    BossClone, BossDefeatEffect, CloneBoss, CloneShooter, PincerBoss,
 )
 from chest import Chest, RareChest
 from stairs import Stairs
@@ -20,6 +20,8 @@ from skills import DamageZone
 BOSS_FLOOR = 10
 BOSS_FLOOR_INTERVAL = 10
 SECOND_BOSS_FLOOR = 20
+THIRD_BOSS_FLOOR = 30
+BOSS_FLOORS = (BOSS_FLOOR, SECOND_BOSS_FLOOR, THIRD_BOSS_FLOOR)
 BOSS_ROOM_SIZE = 15
 BOSS_MAP_SIZE = BOSS_ROOM_SIZE + 2
 BOSS_CENTER_TILE = BOSS_ROOM_SIZE // 2 + 1
@@ -153,6 +155,16 @@ def spawn_key(dungeon, rooms, blocked_tiles=None):
     return keys
 
 
+def place_player_at_boss_start(player, boss_room):
+    start_x = boss_room.center[0] * TILE_SIZE + (TILE_SIZE // 2) - (PLAYER_SIZE // 2)
+    start_y = (boss_room.y2 - 2) * TILE_SIZE + (TILE_SIZE // 2) - (PLAYER_SIZE // 2)
+    player.x = float(start_x)
+    player.y = float(start_y)
+    player.rect.topleft = (start_x, start_y)
+    player.charge_timer = 0
+    player.charge_hit_list.clear()
+
+
 def setup_boss_floor(player, floor):
     player.walk_timer = 0.0
     player.attack_pose_timer = 0.0
@@ -167,13 +179,7 @@ def setup_boss_floor(player, floor):
     rooms = [boss_room]
     center_x, center_y = boss_room.center
 
-    start_x = center_x * TILE_SIZE + (TILE_SIZE // 2) - (PLAYER_SIZE // 2)
-    start_y = (boss_room.y2 - 2) * TILE_SIZE + (TILE_SIZE // 2) - (PLAYER_SIZE // 2)
-    player.x = float(start_x)
-    player.y = float(start_y)
-    player.rect.topleft = (start_x, start_y)
-    player.charge_timer = 0
-    player.charge_hit_list.clear()
+    place_player_at_boss_start(player, boss_room)
     player.contact_damage_cooldowns.clear()
     player.damage_flash_timer = 0
     player.aiming_ranged = False
@@ -183,16 +189,22 @@ def setup_boss_floor(player, floor):
     enemies = pygame.sprite.Group()
     boss_x = center_x * TILE_SIZE + (TILE_SIZE // 2)
     boss_y = center_y * TILE_SIZE + (TILE_SIZE // 2)
-    boss = BossEnemy(boss_x, boss_y) if floor == BOSS_FLOOR else CloneBoss(boss_x, boss_y, boss_room)
-    enemies.add(boss)
     chests = pygame.sprite.Group()
     stairs = pygame.sprite.Group()
     keys = pygame.sprite.Group()
 
+    if floor == BOSS_FLOOR:
+        enemies.add(BossEnemy(boss_x, boss_y))
+    elif floor == SECOND_BOSS_FLOOR:
+        boss = CloneBoss(boss_x, boss_y, boss_room)
+        enemies.add(boss)
+    elif floor == THIRD_BOSS_FLOOR:
+        enemies.add(PincerBoss(boss_x, boss_y))
+
     all_sprites = pygame.sprite.Group()
     all_sprites.add(player)
     all_sprites.add(enemies)
-    if isinstance(boss, CloneBoss):
+    if floor == SECOND_BOSS_FLOOR:
         boss.spawn_clones(enemies, all_sprites)
 
     return dungeon, rooms, chests, enemies, stairs, keys, all_sprites
@@ -202,7 +214,7 @@ def setup_floor(player, map_width, map_height, floor=1):
     player.walk_timer = 0.0
     player.attack_pose_timer = 0.0
     player.axe_ricochet_skill.cancel_pending()
-    if floor in (BOSS_FLOOR, SECOND_BOSS_FLOOR):
+    if floor in BOSS_FLOORS:
         return setup_boss_floor(player, floor)
 
     dungeon, rooms = generate_dungeon(
@@ -374,7 +386,7 @@ def draw_discard_window(screen, font, player, selected_index):
 
 
 def draw_boss_hp(screen, font, enemies):
-    boss = next((enemy for enemy in enemies if isinstance(enemy, (BossEnemy, CloneBoss))), None)
+    boss = next((enemy for enemy in enemies if isinstance(enemy, (BossEnemy, CloneBoss, PincerBoss))), None)
     if not boss:
         return
 
@@ -421,7 +433,7 @@ def draw_action_hud(screen, player):
         ("LMB", weapon_skill, True, "ATK"),
         ("RMB", player.charge_skill, player.can_use_weapon_skill("charge"), "LV 5"),
         ("E", special_skill, player.can_use_weapon_skill("special"), "LV 8"),
-        ("Q", player.ranged_skill, player.can_use_weapon_skill("ranged"), "BOSS"),
+        ("Q", player.q_skill, player.q_skill is not None, "BOSS"),
     )
 
     for index, (key_label, skill, unlocked, locked_label) in enumerate(actions):
@@ -520,7 +532,7 @@ def draw_weapon_select_screen(screen, selected_index):
     weapon_details = {
         "sword": ("DMG 15", "RANGE 48x48", "COOLDOWN 0.4"),
         "axe": ("DMG 20", "RANGE 64x102", "COOLDOWN 1.2"),
-        "knife": ("DMG 15", "RANGE 64x32", "COOLDOWN 0.15"),
+        "knife": ("DMG 10", "RANGE 64x32", "COOLDOWN 0.15"),
     }
     spacing = 300
     start_x = SCREEN_WIDTH // 2 - spacing
@@ -563,14 +575,15 @@ def get_rare_reward_options(player):
         weapon for weapon in STARTING_WEAPONS
         if weapon != player.equipped_weapon
     ]
-    return other_weapons + ["rare_skill"]
+    return other_weapons + [player.pending_rare_reward or "rare_skill"]
 
 
 def resolve_rare_reward(player, selected_index):
     options = get_rare_reward_options(player)
     selected_reward = options[selected_index % len(options)]
-    if selected_reward == "rare_skill":
-        player.has_rare_ranged_skill = True
+    if selected_reward in ("rare_skill", "barrier"):
+        player.q_skill = player.barrier_skill if selected_reward == "barrier" else player.ranged_skill
+        player.aiming_ranged = False
     else:
         player.equipped_weapon = selected_reward
     player.pending_rare_reward = False
@@ -596,6 +609,7 @@ def draw_rare_reward_screen(screen, player, selected_index):
         "axe": ("EQUIP AXE", "Heavy and wide attacks"),
         "knife": ("EQUIP KNIFE", "Fast close-range attacks"),
         "rare_skill": ("ARCANE BLAST", "Unlock Q: 70 DMG / RANGE 120"),
+        "barrier": ("BARRIER", "Replace Q / 50 MP / 10s CD"),
     }
     spacing = 300
     start_x = SCREEN_WIDTH // 2 - spacing
@@ -610,6 +624,9 @@ def draw_rare_reward_screen(screen, player, selected_index):
         pygame.draw.rect(screen, color, panel_rect, 4 if selected else 2)
 
         name, detail = reward_details[reward]
+        if reward == "barrier":
+            effect = detail_font.render("5s: Block touch / Reflect x1.5", True, COLOR_WHITE)
+            screen.blit(effect, effect.get_rect(center=(center_x, panel_rect.top + 178)))
         name_surf = reward_font.render(name, True, color)
         detail_surf = detail_font.render(detail, True, COLOR_WHITE)
         screen.blit(
@@ -652,7 +669,8 @@ def reset_player_run(player):
     player.item_pickup_message_timer = 0
     player.notification_queue.clear()
     player.pending_rare_reward = False
-    player.has_rare_ranged_skill = False
+    player.q_skill = None
+    player.barrier_skill.timer = player.ranged_skill.timer = 0
     player.invincible_timer = 0
     player.damage_flash_timer = 0
     player.contact_damage_cooldowns.clear()
@@ -770,7 +788,7 @@ def main():
                         if selected_item_index < len(player.inventory):
                             selected_item_index = use_inventory_item(player, selected_item_index, all_sprites)
                         item_window_open = False
-                    elif floor in (BOSS_FLOOR, SECOND_BOSS_FLOOR):
+                    elif floor in BOSS_FLOORS:
                         item_window_open = False
                     else:
                         item_window_open = True
@@ -858,12 +876,15 @@ def main():
             camera.update(player)
             if boss_defeat_effect.update(dt):
                 boss_defeat_effect = None
+                place_player_at_boss_start(player, rooms[0])
+                camera.update(player)
                 stairs.add(Stairs(BOSS_CENTER_TILE, BOSS_CENTER_TILE))
                 all_sprites.add(stairs)
-                if floor == BOSS_FLOOR:
-                    chests.add(RareChest(BOSS_CENTER_TILE, BOSS_CENTER_TILE + 1))
+                if floor in (BOSS_FLOOR, SECOND_BOSS_FLOOR):
+                    reward = "barrier" if floor == SECOND_BOSS_FLOOR else "rare_skill"
+                    chests.add(RareChest(BOSS_CENTER_TILE, BOSS_CENTER_TILE + 1, reward))
                     all_sprites.add(chests)
-                    game_clear = True
+                    game_clear = floor == BOSS_FLOOR
 
         if (
             not title_screen
@@ -872,7 +893,7 @@ def main():
             and not game_clear
             and boss_defeat_effect is None
         ):
-            if floor in (BOSS_FLOOR, SECOND_BOSS_FLOOR):
+            if floor in BOSS_FLOORS:
                 item_window_open = False
                 discard_window_open = False
 
@@ -911,7 +932,7 @@ def main():
                 selected_discard_index = 0
 
             if not item_window_open and not discard_window_open and not rare_reward_screen:
-                boss = next(iter(enemies), None) if floor in (BOSS_FLOOR, SECOND_BOSS_FLOOR) else None
+                boss = next(iter(enemies), None) if floor in BOSS_FLOORS else None
                 update_context = dict(
                     game_map=dungeon,
                     camera=camera,
@@ -954,7 +975,7 @@ def main():
                             sprite.kill()
                     if player.hp > 0:
                         boss_defeat_effect = BossDefeatEffect(boss)
-                elif floor in (BOSS_FLOOR, SECOND_BOSS_FLOOR) and pygame.sprite.spritecollideany(player, stairs):
+                elif floor in BOSS_FLOORS and pygame.sprite.spritecollideany(player, stairs):
                     floor += 1
                     item_window_open = False
                     discard_window_open = False
@@ -995,6 +1016,12 @@ def main():
             if sprite is player:
                 draw_rect = sprite.image.get_rect(center=draw_rect.center)
             screen.blit(sprite.image, draw_rect)
+
+        if player.barrier_skill.protecting:
+            center = render_camera.apply(player).center
+            radius = player.barrier_skill.RADIUS
+            pygame.draw.circle(screen, (65, 185, 255), center, radius, 3)
+            pygame.draw.circle(screen, (220, 250, 255), center, radius - 3, 1)
 
         if boss_defeat_effect is not None:
             boss_defeat_effect.draw(screen, render_camera)
@@ -1048,7 +1075,7 @@ def main():
         draw_action_hud(screen, player)
         draw_item_pickup_message(screen, ui_font, player)
 
-        if floor in (BOSS_FLOOR, SECOND_BOSS_FLOOR):
+        if floor in BOSS_FLOORS:
             draw_boss_hp(screen, ui_font, enemies)
 
         if item_window_open:

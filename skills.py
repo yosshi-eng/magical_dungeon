@@ -1,5 +1,6 @@
 import pygame
 import math
+from functools import lru_cache
 from pathlib import Path
 from settings import *
 
@@ -212,7 +213,7 @@ class KnifeAttackSkill(Skill):
                     damage_enemy(
                         user,
                         enemy,
-                        15,
+                        10,
                         mp_reward=15,
                         all_sprites=all_sprites,
                     )
@@ -370,13 +371,28 @@ class CleaveEffect(pygame.sprite.Sprite):
 
     def __init__(self, x, y):
         super().__init__()
-        asset_path = Path(__file__).resolve().parent / "art" / "effects"
-        source = pygame.image.load(str(asset_path / "sword-cleave-wind-ring-300x300-v2.png"))
-        pixel_grid_size = self.DISPLAY_SIZE // self.PIXEL_SIZE
-        pixelated_ring = pygame.transform.scale(source, (pixel_grid_size, pixel_grid_size))
-        self.image = pygame.transform.scale(pixelated_ring, (self.DISPLAY_SIZE, self.DISPLAY_SIZE))
+        self.image = self._steel_ring()
         self.rect = self.image.get_rect(center=(x, y))
         self.timer = self.DURATION
+
+    @classmethod
+    @lru_cache(maxsize=1)
+    def _steel_ring(cls):
+        asset_path = Path(__file__).resolve().parent / "art" / "effects"
+        source = pygame.image.load(str(asset_path / "sword-cleave-wind-ring-300x300-v2.png"))
+        pixel_grid_size = cls.DISPLAY_SIZE // cls.PIXEL_SIZE
+        pixelated_ring = pygame.transform.scale(source, (pixel_grid_size, pixel_grid_size))
+        # Sharp reflection bands across the original streaks, preserving alpha.
+        steel = ((49, 55, 68), (83, 93, 110), (131, 144, 162),
+                 (192, 201, 214), (234, 239, 245), (255, 255, 250))
+        for y in range(pixel_grid_size):
+            for x in range(pixel_grid_size):
+                r, g, b, a = pixelated_ring.get_at((x, y))
+                if a:
+                    brightness = (2 * r + g + b) // 4
+                    band = sum(brightness >= t for t in (104, 123, 141, 162, 202))
+                    pixelated_ring.set_at((x, y), (*steel[band], a))
+        return pygame.transform.scale(pixelated_ring, (cls.DISPLAY_SIZE, cls.DISPLAY_SIZE))
 
     def update(self, dt, **kwargs):
         self.timer -= dt
@@ -632,9 +648,21 @@ class RangedProjectile(pygame.sprite.Sprite):
                             damage_enemy(owner, e, 70, all_sprites=all_sprites)
             self.kill()
 
+class BarrierSkill(Skill):
+    DURATION = 5.0
+    RADIUS = 36
+
+    def __init__(self):
+        super().__init__("Barrier", mp_cost=50, cooldown=10.0)
+
+    @property
+    def protecting(self):
+        return self.timer > self.cooldown - self.DURATION
+
+
 class RangedSkill(Skill):
     def __init__(self):
-        super().__init__("Ranged Attack", mp_cost=80, cooldown=1.0)
+        super().__init__("Ranged Attack", mp_cost=80, cooldown=10.0)
         
     def execute(self, user, target, **kwargs):
         if not target:
